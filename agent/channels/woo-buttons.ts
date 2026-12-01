@@ -26,10 +26,11 @@ const SUGGEST_PROMPT =
     "in the list of already asked questions. Ask nothing outside this list.";
 
 const ANSWER_PROMPT =
-    "You answer one question about an order list, using only the facts provided. " +
-    "Copy numbers exactly from the facts and do not calculate anything new. " +
-    "If the facts do not contain the answer, reply exactly: This list does not have that information. " +
-    "Answer in one or two sentences.";
+  "You answer one question about an order list, using only the facts provided. " +
+  "Copy numbers and names exactly from the facts, and do not calculate anything new. " +
+  "Never mention the facts, the data, or any field names in your reply. " +
+  "If the answer is not in the facts, reply exactly: This list does not have that information. " +
+  "Answer in one or two sentences.";
 
 // Checks the Basic sign-in header against EVE_USERNAME and EVE_PASSWORD.
 function signedIn(request: Request): boolean {

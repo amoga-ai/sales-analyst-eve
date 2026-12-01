@@ -1,5 +1,12 @@
-    // lib/woo/list-facts.ts: Computes totals, averages, the highest and lowest orders, and status counts for a list, in whole cents, so the model never does the math.
-export type ListRow = { order: string; status: string; total: number; currency: string; items: number };
+export type LineRow = { name: string; quantity: number; total: number };
+export type ListRow = {
+  order: string;
+  status: string;
+  total: number;
+  currency: string;
+  items: number;
+  lineItems?: LineRow[];
+};
 
 export function listFacts(orders: ListRow[]) {
   const cents = orders.map((o) => Math.round(o.total * 100));
@@ -17,5 +24,12 @@ export function listFacts(orders: ListRow[]) {
     highest: top ? { order: top.order, total: top.total } : null,
     lowest: low ? { order: low.order, total: low.total } : null,
     statusCounts,
+    rows: orders.map((o) => ({
+      order: o.order,
+      status: o.status,
+      total: o.total,
+      items: o.items,
+      lineItems: o.lineItems ?? [],
+    })),
   };
 }
