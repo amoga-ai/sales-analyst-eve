@@ -1,88 +1,83 @@
 // agent/channels/woo-buttons.ts: Serves the fixed buttons: the top orders from the tool, follow-up questions and answers from the model using only the list's facts.
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { generateText, jsonSchema, tool } from "ai";
+import { generateText } from "ai";
 import { defineChannel, POST } from "eve/channels";
 import { listFacts, type ListRow } from "../../lib/woo/list-facts";
 
 const APP_AUTH = {
-  attributes: { client: "woo-buttons" },
-  authenticator: "woo-buttons",
-  principalId: "woo-buttons-app",
-  principalType: "service",
+    attributes: { client: "woo-buttons" },
+    authenticator: "woo-buttons",
+    principalId: "woo-buttons-app",
+    principalType: "service",
 };
 
 const llm = createOpenAICompatible({
-  name: "llm",
-  baseURL: process.env.LLM_BASE_URL!,
-  apiKey: process.env.LLM_API_KEY,
-  transformRequestBody: (body) =>
-    process.env.LLM_DISABLE_THINKING === "true" ? { ...body, chat_template_kwargs: { enable_thinking: false } } : body,
+    name: "llm",
+    baseURL: process.env.LLM_BASE_URL!,
+    apiKey: process.env.LLM_API_KEY,
+    transformRequestBody: (body) =>
+        process.env.LLM_DISABLE_THINKING === "true" ? { ...body, chat_template_kwargs: { enable_thinking: false } } : body,
 });
 
 const SUGGEST_PROMPT =
-  "You write three short follow-up questions a store manager can ask about this order list. " +
-  "Every question must be answerable from the facts alone. Mix the types: one about totals or averages, " +
-  "one about a specific order or its items, and one about statuses or counts. Do not repeat any question " +
-  "in the list of already asked questions. Ask nothing outside this list.";
+    "You write three short follow-up questions a store manager can ask about this order list. " +
+    "Every question must be answerable from the facts alone. Mix the types: one about totals or averages, " +
+    "one about a specific order or its items, and one about statuses or counts. Do not repeat any question " +
+    "in the list of already asked questions. Ask nothing outside this list.";
 
 const ANSWER_PROMPT =
-  "You answer one question about an order list, using only the facts provided. " +
-  "Copy numbers exactly from the facts and do not calculate anything new. " +
-  "If the facts do not contain the answer, reply exactly: This list does not have that information. " +
-  "Answer in one or two sentences.";
+    "You answer one question about an order list, using only the facts provided. " +
+    "Copy numbers exactly from the facts and do not calculate anything new. " +
+    "If the facts do not contain the answer, reply exactly: This list does not have that information. " +
+    "Answer in one or two sentences.";
 
 // Checks the Basic sign-in header against EVE_USERNAME and EVE_PASSWORD.
 function signedIn(request: Request): boolean {
-  const expected = `Basic ${btoa(`${process.env.EVE_USERNAME}:${process.env.EVE_PASSWORD}`)}`;
-  return request.headers.get("authorization") === expected;
+    const expected = `Basic ${btoa(`${process.env.EVE_USERNAME}:${process.env.EVE_PASSWORD}`)}`;
+    return request.headers.get("authorization") === expected;
 }
 
 export default defineChannel({
-  routes: [
-    POST("/woo/orders", async (request, { invokeTool }) => {
-      if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
-      const input = await request.json();
-      const result = await invokeTool("top_orders", input, { auth: APP_AUTH });
-      if (result.outcome !== "completed") return Response.json(result, { status: 502 });
-      return Response.json(result.output);
-    }),
+    routes: [
+        POST("/woo/orders", async (request, { invokeTool }) => {
+            if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+            const input = await request.json();
+            const result = await invokeTool("top_orders", input, { auth: APP_AUTH });
+            if (result.outcome !== "completed") return Response.json(result, { status: 502 });
+            return Response.json(result.output);
+        }),
 
-    POST("/woo/suggest", async (request) => {
-      if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
-      const body = (await request.json()) as { title: string; orders: ListRow[]; avoid?: string[] };
-      const facts = listFacts(body.orders);
-      const { toolCalls } = await generateText({
-        model: llm(process.env.LLM_MODEL!),
-        tools: {
-          suggest_followups: tool({
-            description: "Return three follow-up questions for this list.",
-            inputSchema: jsonSchema<{ questions: string[] }>({
-              type: "object",
-              properties: { questions: { type: "array", items: { type: "string" }, maxItems: 3 } },
-              required: ["questions"],
-            }),
-          }),
-        },
-        toolChoice: { type: "tool", toolName: "suggest_followups" },
-        maxOutputTokens: 2000,
-        system: SUGGEST_PROMPT,
-        prompt: `List: ${body.title}\nAlready asked, do not repeat: ${(body.avoid ?? []).join("; ") || "none"}\n\nFacts:\n${JSON.stringify(facts)}`,
-      });
-      const call = toolCalls.find((c) => c.toolName === "suggest_followups");
-      return Response.json({ questions: (call?.input as { questions: string[] } | undefined)?.questions ?? [] });
-    }),
+        POST("/woo/suggest", async (request) => {
+            if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+            const body = (await request.json()) as { title: string; orders: ListRow[]; avoid?: string[] };
+            const facts = listFacts(body.orders);
+            const { text } = await generateText({
+                model: llm(process.env.LLM_MODEL!),
+                maxOutputTokens: 300,
+                system:
+                    SUGGEST_PROMPT +
+                    " Reply with exactly three questions, one per line, with no numbers, no bullets, and no other text.",
+                prompt: `List: ${body.title}\nAlready asked, do not repeat: ${(body.avoid ?? []).join("; ") || "none"}\n\nFacts:\n${JSON.stringify(facts)}`,
+            });
+            const questions = text
+                .split("\n")
+                .map((line) => line.replace(/^[\s\-*\d.)]+/, "").trim())
+                .filter((line) => line.endsWith("?"))
+                .slice(0, 3);
+            return Response.json({ questions });
+        }),
 
-    POST("/woo/answer", async (request) => {
-      if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
-      const body = (await request.json()) as { question: string; orders: ListRow[] };
-      const facts = listFacts(body.orders);
-      const { text } = await generateText({
-        model: llm(process.env.LLM_MODEL!),
-        maxOutputTokens: 300,
-        system: ANSWER_PROMPT,
-        prompt: `Question: ${body.question}\n\nFacts:\n${JSON.stringify(facts)}`,
-      });
-      return Response.json({ answer: text.trim() });
-    }),
-  ],
+        POST("/woo/answer", async (request) => {
+            if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+            const body = (await request.json()) as { question: string; orders: ListRow[] };
+            const facts = listFacts(body.orders);
+            const { text } = await generateText({
+                model: llm(process.env.LLM_MODEL!),
+                maxOutputTokens: 300,
+                system: ANSWER_PROMPT,
+                prompt: `Question: ${body.question}\n\nFacts:\n${JSON.stringify(facts)}`,
+            });
+            return Response.json({ answer: text.trim() });
+        }),
+    ],
 });
