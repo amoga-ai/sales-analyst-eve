@@ -2,7 +2,7 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText } from "ai";
 import { defineChannel, POST } from "eve/channels";
-import { listFacts, type ListRow } from "../../lib/woo/list-facts";
+type ListRow = { order: string; lineItems?: unknown[]; [key: string]: unknown };
 
 const APP_AUTH = {
     attributes: { client: "woo-buttons" },
@@ -26,17 +26,28 @@ const SUGGEST_PROMPT =
     "in the list of already asked questions. Ask nothing outside this list.";
 
 const ANSWER_PROMPT =
-  "You answer one question about an order list, using only the facts provided. " +
-  "Copy numbers and names exactly from the facts, and do not calculate anything new. " +
-  "Never mention the facts, the data, or any field names in your reply. " +
-  "If the answer is not in the facts, reply exactly: This list does not have that information. " +
-  "Answer in one or two sentences.";
+  "You answer one question about an order list, using only the values provided. " +
+  "Copy numbers and names exactly, and do not calculate anything new. " +
+  "Use the highest value for questions about the biggest or highest order, and the total value only for the sum of all orders. " +
+  "Never say 'based on', 'according to', 'the facts', 'the data', or any field name. " +
+  "Answer in one or two sentences. " +
+  "If the value needed is not provided, reply exactly: This list does not have that information.";
 
 // Checks the Basic sign-in header against EVE_USERNAME and EVE_PASSWORD.
 function signedIn(request: Request): boolean {
     const expected = `Basic ${btoa(`${process.env.EVE_USERNAME}:${process.env.EVE_PASSWORD}`)}`;
     return request.headers.get("authorization") === expected;
 }
+
+async function pythonFacts(orders: ListRow[]) {
+    const res = await fetch(`${process.env.PY_SERVICE_URL}/facts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.PY_SERVICE_TOKEN}` },
+        body: JSON.stringify({ orders }),
+    });
+    return res.json();
+}
+
 
 export default defineChannel({
     routes: [
@@ -51,7 +62,7 @@ export default defineChannel({
         POST("/woo/suggest", async (request) => {
             if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
             const body = (await request.json()) as { title: string; orders: ListRow[]; avoid?: string[] };
-            const facts = listFacts(body.orders);
+            const facts = { ...(await pythonFacts(body.orders)), rows: body.orders.map((o) => ({ order: o.order, lineItems: o.lineItems })) };
             const { text } = await generateText({
                 model: llm(process.env.LLM_MODEL!),
                 maxOutputTokens: 300,
@@ -71,7 +82,7 @@ export default defineChannel({
         POST("/woo/answer", async (request) => {
             if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
             const body = (await request.json()) as { question: string; orders: ListRow[] };
-            const facts = listFacts(body.orders);
+            const facts = { ...(await pythonFacts(body.orders)), rows: body.orders.map((o) => ({ order: o.order, lineItems: o.lineItems })) };
             const { text } = await generateText({
                 model: llm(process.env.LLM_MODEL!),
                 maxOutputTokens: 300,
