@@ -2,7 +2,9 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText } from "ai";
 import { defineChannel, POST } from "eve/channels";
-type ListRow = { order: string; lineItems?: unknown[]; [key: string]: unknown };
+import { spawn } from "node:child_process";
+import path from "node:path";
+type ListRow = { order: string; lineItems?: unknown[];[key: string]: unknown };
 
 const APP_AUTH = {
     attributes: { client: "woo-buttons" },
@@ -13,8 +15,8 @@ const APP_AUTH = {
 
 const llm = createOpenAICompatible({
     name: "llm",
-    baseURL: process.env.LLM_BASE_URL!,
-    apiKey: process.env.LLM_API_KEY,
+    baseURL: process.env.LLM_BASE_URL ?? "https://openrouter.ai/api/v1",
+    apiKey: process.env.LLM_BASE_URL ? process.env.LLM_API_KEY : process.env.OPENROUTER_API_KEY,
     transformRequestBody: (body) =>
         process.env.LLM_DISABLE_THINKING === "true" ? { ...body, chat_template_kwargs: { enable_thinking: false } } : body,
 });
@@ -26,12 +28,12 @@ const SUGGEST_PROMPT =
     "in the list of already asked questions. Ask nothing outside this list.";
 
 const ANSWER_PROMPT =
-  "You answer one question about an order list, using only the values provided. " +
-  "Copy numbers and names exactly, and do not calculate anything new. " +
-  "Use the highest value for questions about the biggest or highest order, and the total value only for the sum of all orders. " +
-  "Never say 'based on', 'according to', 'the facts', 'the data', or any field name. " +
-  "Answer in one or two sentences. " +
-  "If the value needed is not provided, reply exactly: This list does not have that information.";
+    "You answer one question about an order list, using only the values provided. " +
+    "Copy numbers and names exactly, and do not calculate anything new. " +
+    "Use the highest value for questions about the biggest or highest order, and the total value only for the sum of all orders. " +
+    "Never say 'based on', 'according to', 'the facts', 'the data', or any field name. " +
+    "Answer in one or two sentences. " +
+    "If the value needed is not provided, reply exactly: This list does not have that information.";
 
 // Checks the Basic sign-in header against EVE_USERNAME and EVE_PASSWORD.
 function signedIn(request: Request): boolean {
@@ -39,15 +41,18 @@ function signedIn(request: Request): boolean {
     return request.headers.get("authorization") === expected;
 }
 
-async function pythonFacts(orders: ListRow[]) {
-    const res = await fetch(`${process.env.PY_SERVICE_URL}/facts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.PY_SERVICE_TOKEN}` },
-        body: JSON.stringify({ orders }),
+function pythonFacts(orders: ListRow[]): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => {
+        const child = spawn(process.env.PYTHON_BIN ?? "python3", [path.join(process.cwd(), "agent", "python", "order_facts.py")]);
+        let out = "";
+        let err = "";
+        child.stdout.on("data", (chunk) => (out += chunk));
+        child.stderr.on("data", (chunk) => (err += chunk));
+        child.on("error", reject);
+        child.on("close", (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`Python facts failed: ${err}`))));
+        child.stdin.end(JSON.stringify(orders));
     });
-    return res.json();
 }
-
 
 export default defineChannel({
     routes: [
@@ -63,14 +68,15 @@ export default defineChannel({
             if (!signedIn(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
             const body = (await request.json()) as { title: string; orders: ListRow[]; avoid?: string[] };
             const facts = { ...(await pythonFacts(body.orders)), rows: body.orders.map((o) => ({ order: o.order, lineItems: o.lineItems })) };
-            const { text } = await generateText({
+            const result = await generateText({
                 model: llm(process.env.LLM_MODEL!),
-                maxOutputTokens: 300,
+                maxOutputTokens: 4000,
                 system:
                     SUGGEST_PROMPT +
                     " Reply with exactly three questions, one per line, with no numbers, no bullets, and no other text.",
                 prompt: `List: ${body.title}\nAlready asked, do not repeat: ${(body.avoid ?? []).join("; ") || "none"}\n\nFacts:\n${JSON.stringify(facts)}`,
             });
+            const text = result.text;
             const questions = text
                 .split("\n")
                 .map((line) => line.replace(/^[\s\-*\d.)]+/, "").trim())
@@ -85,7 +91,7 @@ export default defineChannel({
             const facts = { ...(await pythonFacts(body.orders)), rows: body.orders.map((o) => ({ order: o.order, lineItems: o.lineItems })) };
             const { text } = await generateText({
                 model: llm(process.env.LLM_MODEL!),
-                maxOutputTokens: 300,
+                maxOutputTokens: 4000,
                 system: ANSWER_PROMPT,
                 prompt: `Question: ${body.question}\n\nFacts:\n${JSON.stringify(facts)}`,
             });
