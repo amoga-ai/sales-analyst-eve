@@ -8,4 +8,4 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm build
 ENV PYTHON_BIN=python3
 EXPOSE 3000
-CMD ["pnpm", "start"]   
+CMD ["pnpm", "exec", "eve", "start", "--host", "0.0.0.0"] 
