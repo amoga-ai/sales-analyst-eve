@@ -28,12 +28,12 @@ const SUGGEST_PROMPT =
     "in the list of already asked questions. Ask nothing outside this list.";
 
 const ANSWER_PROMPT =
-    "You answer one question about an order list, using only the values provided. " +
-    "Copy numbers and names exactly, and do not calculate anything new. " +
-    "Use the highest value for questions about the biggest or highest order, and the total value only for the sum of all orders. " +
-    "Never say 'based on', 'according to', 'the facts', 'the data', or any field name. " +
-    "Answer in one or two sentences. " +
-    "If the value needed is not provided, reply exactly: This list does not have that information.";
+    "Answer the question using only the facts provided. Copy numbers and names exactly, and do not compute new values. " +
+    "For the biggest or highest order, use the highest value. " +
+    "Never invent product names, order numbers, or fields. " +
+    "If the question names a product or order that is not in the facts, or the facts lack the value, reply exactly: This list does not have that information. " +
+    "If the question asks about all orders, say the answer covers only the orders in this list. " +
+    "Answer in one or two sentences. Never say 'based on', 'according to', 'the facts', 'the data', or any field name.";
 
 // Checks the Basic sign-in header against EVE_USERNAME and EVE_PASSWORD.
 function signedIn(request: Request): boolean {
